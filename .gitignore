@@ -1,0 +1,8 @@
+node_modules/
+.next/
+.env*
+!.env.example
+.reteach-data/
+*.tsbuildinfo
+.vercel/
+.vercel

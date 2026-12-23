@@ -1,0 +1,32 @@
+{
+  "name": "reteach-studio-vercel",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "check": "tsc --noEmit",
+    "build:preview": "esbuild scripts/pptx-renderer.js --bundle --minify --format=iife --platform=browser --outfile=public/pptx-renderer.js",
+    "prebuild": "npm run build:preview",
+    "predev": "npm run build:preview"
+  },
+  "dependencies": {
+    "@vercel/blob": "^2.9.0",
+    "dompurify": "^3.5.2",
+    "exceljs": "^4.4.0",
+    "lucide-react": "^1.31.0",
+    "mammoth": "^1.13.1",
+    "next": "16.3.4",
+    "pptx-preview": "^1.0.7",
+    "react": "19.2.6",
+    "react-dom": "19.2.6"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.19",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3"
+  }
+}

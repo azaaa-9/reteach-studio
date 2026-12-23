@@ -1,0 +1,10 @@
+export type Attachment={key:string;name:string;type:string;size:number};
+export type Card={id:string;title:string;category:string;description:string;url:string;files:Attachment[];created:number};
+export const MAX_FILE_BYTES=5*1024*1024*1024;
+export const MAX_ATTACHMENTS=1000;
+export const MAX_CHUNK=2*1024*1024;
+export const CATEGORIES=["Миний бүтээл","Сурагчдын бүтээл","PPT","Ном, материал","Фото, видео","Үр дүн","Төлөвлөгөө"];
+export const FILE_KEY=/^files\/[a-f0-9-]{36}\/[a-zA-Z0-9._-]{1,130}$/;
+export const ID=/^[a-f0-9-]{36}$/;
+export const safeInline=(t:string)=>/^(image\/(png|jpeg|gif|webp|avif)|video\/(mp4|webm|quicktime)|audio\/(mpeg|wav|ogg)|application\/pdf)$/.test(t);
+export const uploadType=(t:string)=>safeInline(t)?t:"application/octet-stream";
