@@ -1,5 +1,7 @@
 export type Attachment={key:string;name:string;type:string;size:number};
-export type Card={id:string;title:string;category:string;description:string;url:string;files:Attachment[];created:number};
+export type Card={id:string;title:string;category:string;description:string;url:string;files:Attachment[];created:number;personId?:string};
+export type Person={id:string;name:string;created:number};
+export const MAX_PERSON_NAME=80;
 export const MAX_FILE_BYTES=5*1024*1024*1024;
 export const MAX_ATTACHMENTS=1000;
 export const MAX_CHUNK=2*1024*1024;

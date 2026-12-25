@@ -1,6 +1,11 @@
 "use client";
-import { useEffect, useState, useRef } from "react";
-import { MAX_FILE_BYTES, MAX_ATTACHMENTS } from "../lib/types";
+import { Fragment, useEffect, useState, useRef } from "react";
+import {
+  MAX_FILE_BYTES,
+  MAX_ATTACHMENTS,
+  MAX_PERSON_NAME,
+  type Person,
+} from "../lib/types";
 import FilePreview, { fileIcon } from "./file-preview";
 import { sendFile, readJson } from "../lib/client-upload";
 import {
@@ -28,6 +33,7 @@ import {
   Check,
   ChevronDown,
   ExternalLink,
+  Users,
 } from "lucide-react";
 type Attachment = { key: string; name: string; type: string; size: number };
 type Card = {
@@ -38,6 +44,7 @@ type Card = {
   url: string;
   files: Attachment[];
   created: number;
+  personId?: string;
 };
 const cats = [
   {
@@ -137,6 +144,14 @@ export default function Home() {
     [preview, setPreview] = useState<Attachment | null>(null),
     [confirm, setConfirm] = useState(false),
     [toast, setToast] = useState("");
+  const [people, setPeople] = useState<Person[]>([]),
+    [personId, setPersonId] = useState(""),
+    [cardPerson, setCardPerson] = useState(""),
+    [personForm, setPersonForm] = useState(false),
+    [editingPerson, setEditingPerson] = useState<Person | null>(null),
+    [personName, setPersonName] = useState(""),
+    [personError, setPersonError] = useState(""),
+    [confirmPerson, setConfirmPerson] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const [mode, setMode] = useState<"local" | "blob">("local"),
     [loginOpen, setLoginOpen] = useState(false),
@@ -176,16 +191,21 @@ export default function Home() {
       const r = await fetch("/api/cards", { cache: "no-store" });
       const data = await readJson<{
         cards: Card[];
+        people: Person[];
         canEdit: boolean;
         mode: "local" | "blob";
       }>(r);
       setCards(data.cards);
+      setPeople(
+        data.people.sort((a, b) => a.name.localeCompare(b.name, "mn"))
+      );
       setCanEdit(data.canEdit);
       setMode(data.mode);
       setLocked(false);
       setError("");
     } catch (e) {
       setCards([]);
+      setPeople([]);
       setCanEdit(false);
       const msg = e instanceof Error ? e.message : "Материал ачаалж чадсангүй.";
       setLocked(msg.includes("нууц үгээ"));
@@ -208,17 +228,81 @@ export default function Home() {
       if (e.key === "Escape" && !busy) {
         if (preview) setPreview(null);
         else if (editor) setEditor(false);
+        else if (personForm) setPersonForm(false);
         else setSelected(null);
       }
     };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
-  }, [editor, preview, busy]);
+  }, [editor, preview, busy, personForm]);
   const editEnabled = canEdit && !viewMode;
+  const active = people.find((p) => p.id === personId);
+  const personOf = (c: Card) => people.find((p) => p.id === c.personId);
+  // Everything on the page (menu counts, hero, gallery) follows the chosen person.
+  const scoped = active ? cards.filter((c) => c.personId === active.id) : cards;
+  function choosePerson(id: string) {
+    setPersonId(id);
+    setCategory("Бүгд");
+    setQuery("");
+    setMobile(false);
+  }
+  function openPersonForm(person?: Person) {
+    setEditingPerson(person || null);
+    setPersonName(person?.name || "");
+    setPersonError("");
+    setConfirmPerson(false);
+    setPersonForm(true);
+    setMobile(false);
+  }
+  async function savePerson(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setPersonError("");
+    try {
+      const { person } = await readJson<{ person: Person }>(
+        await fetch("/api/people", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: editingPerson?.id, name: personName }),
+        })
+      );
+      await load();
+      choosePerson(person.id);
+      setPersonForm(false);
+      setToast(editingPerson ? "Нэр шинэчлэгдлээ." : "Хүн нэмэгдлээ.");
+    } catch (e) {
+      setPersonError(e instanceof Error ? e.message : "Хадгалж чадсангүй.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function deletePerson() {
+    if (!editingPerson) return;
+    setBusy(true);
+    setPersonError("");
+    try {
+      await readJson(
+        await fetch("/api/people", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: editingPerson.id }),
+        })
+      );
+      await load();
+      choosePerson("");
+      setPersonForm(false);
+      setToast("Хүн устгагдлаа.");
+    } catch (e) {
+      setPersonError(e instanceof Error ? e.message : "Устгаж чадсангүй.");
+    } finally {
+      setBusy(false);
+    }
+  }
   function openEditor(card?: Card, category?: string) {
     setEditing(card?.id ? card : null);
     setTitle(card?.title || "");
     setCat(card?.category || category || cats[0].name);
+    setCardPerson((card?.id ? personOf(card) : active)?.id || "");
     setDescription(card?.description || "");
     setUrl(card?.url || "");
     setFiles([]);
@@ -281,6 +365,7 @@ export default function Home() {
             id: editing?.id,
             title,
             category: cat,
+            personId: cardPerson,
             description,
             url,
             files: all,
@@ -291,6 +376,7 @@ export default function Home() {
       setEditor(false);
       uploaded.current.clear();
       await load();
+      if (active) setPersonId(cardPerson);
       setCategory("Бүгд");
       setQuery("");
       setToast("Материал амжилттай хадгалагдлаа.");
@@ -322,11 +408,17 @@ export default function Home() {
       setBusy(false);
     }
   }
-  const filtered = cards
+  const filtered = scoped
     .filter(
       (c) =>
         (category === "Бүгд" || c.category === category) &&
-        [c.title, c.description, c.category, ...c.files.map((f) => f.name)]
+        [
+          c.title,
+          c.description,
+          c.category,
+          personOf(c)?.name || "",
+          ...c.files.map((f) => f.name),
+        ]
           .join(" ")
           .toLocaleLowerCase()
           .includes(query.toLocaleLowerCase().trim())
@@ -338,6 +430,35 @@ export default function Home() {
         ? a.created - b.created
         : b.created - a.created
     );
+  const categoryMenu = (
+    <div className="side-menu">
+      <button
+        className={"side-btn " + (category === "Бүгд" ? "active" : "")}
+        onClick={() => {
+          setCategory("Бүгд");
+          setMobile(false);
+        }}
+      >
+        <LayoutGrid size={19} />
+        <span>Бүх материал</span>
+        <small>{scoped.length}</small>
+      </button>
+      {cats.map((c) => (
+        <button
+          key={c.name}
+          className={"side-btn " + (category === c.name ? "active" : "")}
+          onClick={() => {
+            setCategory(c.name);
+            setMobile(false);
+          }}
+        >
+          <c.icon size={19} />
+          <span>{c.name}</span>
+          <small>{scoped.filter((a) => a.category === c.name).length}</small>
+        </button>
+      ))}
+    </div>
+  );
   return (
     <div className="shell">
       <aside className={mobile ? "sidebar mobile-open" : "sidebar"}>
@@ -349,30 +470,56 @@ export default function Home() {
             re:teach<span>studio.</span>
           </div>
         </a>
-        <div className="side-label">МАТЕРИАЛЫН САН</div>
+        <div className="side-label side-people">
+          ХҮМҮҮС
+          {editEnabled && (
+            <button
+              className="icon-btn"
+              aria-label="Хүн нэмэх"
+              title="Хүн нэмэх"
+              onClick={() => openPersonForm()}
+            >
+              <Plus size={18} />
+            </button>
+          )}
+        </div>
         <button
-          className={"side-btn " + (category === "Бүгд" ? "active" : "")}
-          onClick={() => {
-            setCategory("Бүгд");
-            setMobile(false);
-          }}
+          className={"side-btn " + (active ? "" : "open")}
+          aria-expanded={!active}
+          onClick={() => choosePerson("")}
         >
-          <LayoutGrid size={19} />
-          Бүх материал <small>{cards.length}</small>
+          <Users size={19} />
+          <span>Бүх хүн</span>
+          <small>{cards.length}</small>
         </button>
-        {cats.map((c) => (
-          <button
-            key={c.name}
-            className={"side-btn " + (category === c.name ? "active" : "")}
-            onClick={() => {
-              setCategory(c.name);
-              setMobile(false);
-            }}
-          >
-            <c.icon size={19} />
-            <span>{c.name}</span>
-            <small>{cards.filter((a) => a.category === c.name).length}</small>
-          </button>
+        {!active && categoryMenu}
+        {people.map((p) => (
+          <Fragment key={p.id}>
+            <div className="person-row">
+              <button
+                className={"side-btn " + (active?.id === p.id ? "open" : "")}
+                aria-expanded={active?.id === p.id}
+                title={p.name}
+                onClick={() => choosePerson(p.id)}
+              >
+                <i className="avatar" aria-hidden="true">
+                  {Array.from(p.name)[0].toLocaleUpperCase()}
+                </i>
+                <span>{p.name}</span>
+                <small>{cards.filter((c) => c.personId === p.id).length}</small>
+              </button>
+              {editEnabled && active?.id === p.id && (
+                <button
+                  className="icon-btn"
+                  aria-label={p.name + " засах"}
+                  onClick={() => openPersonForm(p)}
+                >
+                  <Edit3 size={16} />
+                </button>
+              )}
+            </div>
+            {active?.id === p.id && categoryMenu}
+          </Fragment>
         ))}
         <div className="side-foot">
           <div className="mini-plant">
@@ -392,7 +539,13 @@ export default function Home() {
             <Menu />
           </button>
           <div className="crumb">
-            <LayoutGrid size={17} /> Gallery <span>/</span> {category}
+            <LayoutGrid size={17} /> Gallery <span>/</span>{" "}
+            {active && (
+              <>
+                {active.name} <span>/</span>{" "}
+              </>
+            )}
+            {category}
           </div>
           <div className="header-actions">
             {!canEdit && !loading && (
@@ -447,17 +600,20 @@ export default function Home() {
           </div>
           <div className="hero-bottom">
             <div>
-              <b>{cards.length}</b> материал
+              <b>{scoped.length}</b> материал
             </div>
             <div>
-              <b>{cards.reduce((n, c) => n + c.files.length, 0)}</b> файл
+              <b>{scoped.reduce((n, c) => n + c.files.length, 0)}</b> файл
             </div>
           </div>
         </section>
         <section className="gallery-section">
           <div className="gallery-heading">
             <div>
-              <h2>{category === "Бүгд" ? "Бүтээлийн үзэсгэлэн" : category}</h2>
+              <h2>
+                {active && active.name + " · "}
+                {category === "Бүгд" ? "Бүтээлийн үзэсгэлэн" : category}
+              </h2>
               <p>
                 {category === "Бүгд"
                   ? "Сургалт, бүтээл, зураг, мэдлэгийг нэг дор."
@@ -565,6 +721,7 @@ export default function Home() {
                       <div className="card-body">
                         <div className="card-meta" style={{ color: info.ink }}>
                           {info.name}
+                          {!active && personOf(c) && " · " + personOf(c)?.name}
                         </div>
                         <h3>{c.title}</h3>
                         {c.description && <p>{c.description}</p>}
@@ -701,6 +858,22 @@ export default function Home() {
                   placeholder="Жишээ: Миний хичээлийн фото цомог"
                 />
               </label>
+              {people.length > 0 && (
+                <label>
+                  Хүн{" "}
+                  <select
+                    value={cardPerson}
+                    onChange={(e) => setCardPerson(e.target.value)}
+                  >
+                    <option value="">Сонгоогүй</option>
+                    {people.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label>
                 Ангилал{" "}
                 <select value={cat} onChange={(e) => setCat(e.target.value)}>
@@ -840,7 +1013,10 @@ export default function Home() {
           >
             <div className="modal-head">
               <div>
-                <span className="card-meta">{selected.category}</span>
+                <span className="card-meta">
+                  {selected.category}
+                  {personOf(selected) && " · " + personOf(selected)?.name}
+                </span>
                 <h2>{selected.title}</h2>
               </div>
               <button
@@ -948,6 +1124,89 @@ export default function Home() {
           onChange={setPreview}
           onClose={() => setPreview(null)}
         />
+      )}
+      {personForm && (
+        <div className="overlay" onClick={() => !busy && setPersonForm(false)}>
+          <section
+            className="modal edit-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label={editingPerson ? "Хүн засах" : "Хүн нэмэх"}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-head">
+              <div>
+                <h2>{editingPerson ? "Хүн засах" : "Хүн нэмэх"}</h2>
+                <p>Хүн бүр өөрийн материалын сантай байна.</p>
+              </div>
+              <button
+                className="icon-btn"
+                aria-label="Хаах"
+                onClick={() => !busy && setPersonForm(false)}
+              >
+                <X />
+              </button>
+            </div>
+            <form onSubmit={savePerson}>
+              <label>
+                Нэр
+                <input
+                  required
+                  autoFocus
+                  maxLength={MAX_PERSON_NAME}
+                  value={personName}
+                  onChange={(e) => setPersonName(e.target.value)}
+                  placeholder="Жишээ: Бат-Эрдэнэ"
+                />
+              </label>
+              {personError && (
+                <p className="error" role="alert">
+                  {personError}
+                </p>
+              )}
+              {confirmPerson ? (
+                <div className="modal-actions">
+                  <span>
+                    Энэ хүнийг устгах уу? Материалууд нь «Бүх хүн» хэсэгт
+                    үлдэнэ.
+                  </span>
+                  <button
+                    type="button"
+                    className="quiet"
+                    disabled={busy}
+                    onClick={() => setConfirmPerson(false)}
+                  >
+                    Болих
+                  </button>
+                  <button
+                    type="button"
+                    className="danger"
+                    disabled={busy}
+                    onClick={deletePerson}
+                  >
+                    Устгах
+                  </button>
+                </div>
+              ) : (
+                <div className="modal-actions">
+                  {editingPerson && (
+                    <button
+                      type="button"
+                      className="quiet"
+                      disabled={busy}
+                      onClick={() => setConfirmPerson(true)}
+                    >
+                      <Trash2 size={17} /> Устгах
+                    </button>
+                  )}
+                  <button className="primary" disabled={busy} type="submit">
+                    {busy ? "Хадгалж байна..." : "Хадгалах"}
+                  </button>
+                </div>
+              )}
+            </form>
+          </section>
+        </div>
       )}
       {loginOpen && (
         <div className="overlay" onClick={() => setLoginOpen(false)}>

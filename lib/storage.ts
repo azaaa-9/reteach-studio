@@ -4,25 +4,35 @@ import {createReadStream} from "node:fs";
 import {Readable} from "node:stream";
 import path from "node:path";
 import {localMode} from "./auth";
-import {type Card,FILE_KEY,ID,uploadType,MAX_FILE_BYTES} from "./types";
+import {type Card,type Person,FILE_KEY,ID,uploadType,MAX_FILE_BYTES} from "./types";
 const root=path.join(process.cwd(),".reteach-data");
 const filepath=(key:string)=>path.join(root,key);
-export async function getCard(id:string):Promise<Card|null>{
- if(!ID.test(id))return null;
- if(localMode()){try{return JSON.parse(await readFile(filepath("cards/"+id+".json"),"utf8"))}catch(e:any){if(e.code==="ENOENT")return null;throw e}}
- const result=await get("cards/"+id+".json",{access:"private",useCache:false});return result?.statusCode===200?JSON.parse(await new Response(result.stream).text()):null;
+type Folder="cards"|"people";
+async function readDoc<T>(folder:Folder,id:string):Promise<T|null>{
+ if(!ID.test(id))return null;const key=folder+"/"+id+".json";
+ if(localMode()){try{return JSON.parse(await readFile(filepath(key),"utf8"))}catch(e:any){if(e.code==="ENOENT")return null;throw e}}
+ const result=await get(key,{access:"private",useCache:false});return result?.statusCode===200?JSON.parse(await new Response(result.stream).text()):null;
 }
-export async function listCards():Promise<Card[]>{
- if(localMode()){await mkdir(filepath("cards"),{recursive:true});const entries=await readdir(filepath("cards"));const all=await Promise.all(entries.filter(n=>n.endsWith(".json")).map(n=>getCard(n.slice(0,-5))));return all.filter((c):c is Card=>!!c)}
- const names:string[]=[];let cursor:string|undefined;do{const r=await list({prefix:"cards/",cursor,limit:500});names.push(...r.blobs.map(b=>b.pathname));cursor=r.hasMore?r.cursor:undefined}while(cursor);
- const cards:Card[]=[];for(let i=0;i<names.length;i+=10){const group=await Promise.all(names.slice(i,i+10).map(n=>getCard(n.slice(6,-5))));cards.push(...group.filter((c):c is Card=>!!c))}return cards;
+async function listDocs<T>(folder:Folder):Promise<T[]>{
+ const readAll=async(ids:string[])=>(await Promise.all(ids.map(id=>readDoc<T>(folder,id)))).filter(d=>d!==null) as T[];
+ if(localMode()){await mkdir(filepath(folder),{recursive:true});const entries=await readdir(filepath(folder));return readAll(entries.filter(n=>n.endsWith(".json")).map(n=>n.slice(0,-5)))}
+ const names:string[]=[];let cursor:string|undefined;do{const r=await list({prefix:folder+"/",cursor,limit:500});names.push(...r.blobs.map(b=>b.pathname));cursor=r.hasMore?r.cursor:undefined}while(cursor);
+ const docs:T[]=[];for(let i=0;i<names.length;i+=10)docs.push(...await readAll(names.slice(i,i+10).map(n=>n.slice(folder.length+1,-5))));return docs;
 }
-export async function saveCard(c:Card){
- const key="cards/"+c.id+".json",data=JSON.stringify(c);
- if(localMode()){await mkdir(filepath("cards"),{recursive:true});const temp=filepath(key+"."+crypto.randomUUID()+".tmp");await writeFile(temp,data);await rename(temp,filepath(key));return}
+async function saveDoc(folder:Folder,doc:{id:string}){
+ const key=folder+"/"+doc.id+".json",data=JSON.stringify(doc);
+ if(localMode()){await mkdir(filepath(folder),{recursive:true});const temp=filepath(key+"."+crypto.randomUUID()+".tmp");await writeFile(temp,data);await rename(temp,filepath(key));return}
  await put(key,data,{access:"private",contentType:"application/json",addRandomSuffix:false,allowOverwrite:true,cacheControlMaxAge:60});
 }
-export async function deleteCard(id:string){if(!ID.test(id))return;if(localMode()){await unlink(filepath("cards/"+id+".json")).catch(()=>{});return}await del("cards/"+id+".json")}
+async function deleteDoc(folder:Folder,id:string){if(!ID.test(id))return;const key=folder+"/"+id+".json";if(localMode()){await unlink(filepath(key)).catch(()=>{});return}await del(key)}
+export const getCard=(id:string)=>readDoc<Card>("cards",id);
+export const listCards=()=>listDocs<Card>("cards");
+export const saveCard=(c:Card)=>saveDoc("cards",c);
+export const deleteCard=(id:string)=>deleteDoc("cards",id);
+export const getPerson=(id:string)=>readDoc<Person>("people",id);
+export const listPeople=()=>listDocs<Person>("people");
+export const savePerson=(p:Person)=>saveDoc("people",p);
+export const deletePerson=(id:string)=>deleteDoc("people",id);
 export async function deleteFile(key:string){if(!FILE_KEY.test(key))return;if(localMode()){await unlink(filepath(key)).catch(()=>{});return}await del(key)}
 export async function fileInfo(key:string){if(!FILE_KEY.test(key))throw Error("Файлын нэр буруу.");if(localMode()){const s=await stat(filepath(key));return {size:s.size}}const h=await head(key);return {size:h.size,contentType:h.contentType}}
 export async function writeChunk(key:string,offset:number,total:number,data:Uint8Array){
